@@ -1,0 +1,17 @@
+.DS_Store
+__pycache__/
+*.py[cod]
+.venv/
+santai-2api/.venv/
+node_modules/
+data/
+legacy/
+.claude/
+santai-2api/config.json
+santai-2api/accounts.txt
+santai-2api/accounts.txt.lock
+santai-2api/results/
+santai-2api/AGENTS.md
+santai-2api/CLAUDE.md
+santai-2api/.pytest_cache/
+*.log

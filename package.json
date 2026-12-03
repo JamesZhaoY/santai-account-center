@@ -1,0 +1,13 @@
+{
+  "name": "santai-account-center",
+  "version": "2.0.0",
+  "description": "Santai 账号管理中心：邮箱注册、额度、API 网关单进程控制台",
+  "main": "santai-2api/main.py",
+  "scripts": {
+    "start": "santai-2api/.venv/bin/python santai-2api/main.py --serve --host ${HOST:-127.0.0.1} --port ${PORT:-8787}"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs"
+}

@@ -1,0 +1,231 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Santai 账号管理中心</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Mono:wght@400;500&family=Space+Grotesk:wght@500;600;700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">
+    <span class="brand-mark" aria-hidden="true">✉</span>
+    <div class="brand-text">
+      <h1>Santai 账号管理中心</h1>
+      <p>Hotmail 邮箱 · 注册 · 额度 · API 网关</p>
+    </div>
+  </div>
+
+  <nav class="viewnav" id="viewnav" aria-label="视图切换">
+    <button class="viewtab is-active" data-view="mail">邮箱登记</button>
+    <button class="viewtab" data-view="api">API 网关</button>
+  </nav>
+
+  <div class="topbar-right">
+    <span class="conn" id="conn"><i></i><span id="conn-text">正在连接 Maildesk</span></span>
+    <div class="counters" id="counters">
+      <div class="counter"><span id="c-total">—</span><small>邮箱总数</small></div>
+      <div class="counter"><span id="c-success">0</span><small>已登记</small></div>
+      <div class="counter"><span id="c-active">0</span><small>进行中</small></div>
+      <div class="counter"><span id="c-human" class="signal-text">0</span><small>待人工验证</small></div>
+    </div>
+  </div>
+</header>
+
+<main class="app">
+<div class="layout" id="mail-view">
+  <section class="board" aria-label="邮箱列表">
+    <div class="toolbar">
+      <label class="search">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"></circle><path d="M13.5 13.5 17 17"></path></svg>
+        <input id="search" type="search" placeholder="按邮箱搜索" autocomplete="off" spellcheck="false">
+      </label>
+
+      <div class="tabs" id="tabs" role="tablist">
+        <button class="tab is-active" data-filter="all" role="tab">全部</button>
+        <button class="tab" data-filter="new" role="tab">未登记</button>
+        <button class="tab" data-filter="active" role="tab">进行中</button>
+        <button class="tab" data-filter="success" role="tab">已登记</button>
+        <button class="tab" data-filter="failed" role="tab">失败</button>
+      </div>
+
+      <button class="ghost-btn" id="refresh" title="重新拉取 Maildesk 账号">刷新账号</button>
+    </div>
+
+    <div class="human-banner" id="human-banner" hidden>
+      <span class="human-dot" aria-hidden="true"></span>
+      <div>
+        <strong>有任务在等待人工验证</strong>
+        <span id="human-banner-text"></span>
+      </div>
+    </div>
+
+    <div class="tablewrap">
+      <table class="mail-table">
+        <thead>
+          <tr>
+            <th class="c-mail">邮箱</th>
+            <th class="c-status">登记状态</th>
+            <th class="c-act">操作</th>
+          </tr>
+        </thead>
+        <tbody id="rows"></tbody>
+      </table>
+      <div class="empty" id="empty" hidden>
+        <p id="empty-text">没有匹配的邮箱</p>
+      </div>
+    </div>
+
+    <footer class="pager">
+      <span id="range">—</span>
+      <div class="pager-btns">
+        <button class="page-btn" id="prev" aria-label="上一页">上一页</button>
+        <span id="page-label">1 / 1</span>
+        <button class="page-btn" id="next" aria-label="下一页">下一页</button>
+      </div>
+    </footer>
+  </section>
+
+  <aside class="ticket" id="ticket" aria-label="当前任务">
+    <div class="ticket-head">
+      <div class="ticket-toprow">
+        <span class="ticket-kicker">任务单</span>
+        <span class="ticket-mode" id="t-mode"></span>
+      </div>
+      <div class="ticket-status" id="t-status">空闲</div>
+      <div class="ticket-email mono" id="t-email">未选择邮箱</div>
+      <div class="ticket-sub" id="t-sub">从左侧选择一个邮箱开始登记</div>
+    </div>
+
+    <ol class="steps" id="t-steps">
+      <li data-step="check"><span class="step-no">1</span><span class="step-name">检查账号</span><span class="step-dot"></span></li>
+      <li data-step="verify"><span class="step-no">2</span><span class="step-name">人机验证</span><span class="step-dot"></span></li>
+      <li data-step="signup"><span class="step-no">3</span><span class="step-name">创建账号</span><span class="step-dot"></span></li>
+      <li data-step="email"><span class="step-no">4</span><span class="step-name">邮箱验证</span><span class="step-dot"></span></li>
+      <li data-step="login"><span class="step-no">5</span><span class="step-name">登录确认</span><span class="step-dot"></span></li>
+    </ol>
+
+    <div class="ticket-error" id="t-error" hidden></div>
+    <div class="ticket-actions" id="t-actions" hidden>
+      <button class="ticket-btn" id="t-resume" type="button">继续任务</button>
+      <button class="ticket-btn is-quiet" id="t-reload" type="button">重新加载验证页</button>
+    </div>
+
+    <dl class="facts" id="t-facts" hidden>
+      <div class="fact">
+        <dt>密码</dt>
+        <dd><code id="f-password" class="mono"></code><button class="copy" data-copy="password" type="button">复制</button></dd>
+      </div>
+      <div class="fact">
+        <dt>验证码</dt>
+        <dd><code id="f-code" class="mono"></code><button class="copy" data-copy="code" type="button">复制</button></dd>
+      </div>
+      <div class="fact">
+        <dt>账号</dt>
+        <dd id="f-account"></dd>
+      </div>
+      <div class="fact">
+        <dt>会话到期</dt>
+        <dd id="f-session"></dd>
+      </div>
+      <div class="fact" id="f-api-row" hidden>
+        <dt>API 账号池</dt>
+        <dd id="f-api"></dd>
+      </div>
+      <div class="fact" id="f-shot-row" hidden>
+        <dt>截图</dt>
+        <dd><a id="f-shot" href="#" target="_blank" rel="noopener">查看登录页</a></dd>
+      </div>
+    </dl>
+
+    <div class="log-head">
+      <span>运行日志</span>
+      <span class="log-hint">每 1.5 秒刷新</span>
+    </div>
+    <pre class="log mono" id="t-log"></pre>
+
+    <div class="ticket-empty" id="t-empty">
+      <p class="te-title">等待开始</p>
+      <p>点击任一邮箱右侧的「自动注册」。程序会打开 Chrome 窗口并预填邮箱与密码；你只需要完成 <b>Verify you are human</b>，其余步骤自动进行。</p>
+      <p class="te-note">已有 Santai 账号的邮箱会改用邮件验证码登录，不需要人工验证。</p>
+    </div>
+  </aside>
+</div>
+
+<section class="gateway" id="api-view" hidden aria-label="API 网关">
+  <header class="gw-head">
+    <div class="gw-title">
+      <p class="gw-kicker mono">santai-2api</p>
+      <h2>API 网关</h2>
+      <p class="gw-sub">登记成功的账号会自动写入 2api 账号池，可用 OpenAI / Anthropic 协议直接调用模型。</p>
+    </div>
+    <div class="gw-actions">
+      <button class="ghost-btn" id="gw-refresh">刷新状态</button>
+      <button class="ghost-btn" id="gw-refresh-quota">刷新额度</button>
+      <button class="ghost-btn" id="gw-sync-all">同步全部已登记</button>
+      <a class="gw-open" id="gw-open" href="#" target="_blank" rel="noopener">打开网关控制台 ↗</a>
+    </div>
+  </header>
+
+  <div class="gw-status" id="gw-status">
+    <span class="gw-dot" id="gw-dot"></span>
+    <span class="gw-state" id="gw-state">正在连接 API 网关…</span>
+    <code class="mono gw-url" id="gw-url"></code>
+    <span class="gw-note" id="gw-note"></span>
+  </div>
+
+  <div class="gw-cards">
+    <div class="gw-card"><span id="gw-pool-total">—</span><small>池内账号</small></div>
+    <div class="gw-card"><span id="gw-pool-avail">—</span><small>可用</small></div>
+    <div class="gw-card"><span id="gw-pool-cool">—</span><small>冷却 / 失效</small></div>
+    <div class="gw-card"><span id="gw-quota-remaining">—</span><small>剩余额度</small></div>
+    <div class="gw-card"><span id="gw-req">—</span><small>24h 调用</small></div>
+    <div class="gw-card"><span id="gw-tokens">—</span><small>24h tokens</small></div>
+    <div class="gw-card"><span id="gw-cost">—</span><small>24h 费用</small></div>
+    <div class="gw-card"><span id="gw-quota-out">—</span><small>额度用尽</small></div>
+  </div>
+
+  <div class="gw-routing" id="gw-routing"></div>
+
+  <div class="gw-grid">
+    <section class="gw-panel">
+      <div class="gw-panel-head">
+        <h3>账号池</h3>
+        <span class="gw-chip" id="gw-pool-count"></span>
+      </div>
+      <div class="gw-tablewrap">
+        <table class="gw-table">
+          <thead>
+            <tr><th>账号</th><th>状态</th><th>剩余额度</th><th class="c-gw-count">成功 / 失败</th><th class="c-gw-proxy">代理</th><th></th></tr>
+          </thead>
+          <tbody id="gw-rows"></tbody>
+        </table>
+        <p class="gw-empty" id="gw-empty">网关未运行，或账号池还是空的。登记成功的邮箱会自动写进来。</p>
+      </div>
+    </section>
+
+    <section class="gw-panel">
+      <h3>近 24 小时</h3>
+      <dl class="gw-kv" id="gw-kpi"></dl>
+      <h3>客户端接入</h3>
+      <dl class="gw-endpoints">
+        <div><dt>OpenAI Base URL</dt><dd><code class="mono" id="gw-openai-url">—</code><button class="copy" type="button" data-copy-target="gw-openai-url">复制</button></dd></div>
+        <div><dt>Anthropic Base URL</dt><dd><code class="mono" id="gw-anthropic-url">—</code><button class="copy" type="button" data-copy-target="gw-anthropic-url">复制</button></dd></div>
+        <div><dt>API Key</dt><dd><span id="gw-key">—</span></dd></div>
+        <div><dt>模型</dt><dd id="gw-models">—</dd></div>
+      </dl>
+      <p class="gw-file">账号文件 <code class="mono" id="gw-file"></code></p>
+    </section>
+  </div>
+</section>
+</main>
+
+<div class="toast" id="toast" hidden></div>
+
+<script src="/app.js"></script>
+</body>
+</html>

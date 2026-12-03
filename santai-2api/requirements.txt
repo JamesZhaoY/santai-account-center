@@ -1,0 +1,7 @@
+fastapi>=0.100.0
+uvicorn[standard]>=0.23.0
+pydantic>=2.0.0
+curl_cffi>=0.7.0
+httpx>=0.26.0
+colorama>=0.4.6
+pytest>=7.0.0

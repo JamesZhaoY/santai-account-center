@@ -1,0 +1,50 @@
+{
+  "server": {
+    "host": "127.0.0.1",
+    "port": 8787,
+    "api_key": "",
+    "workers": 1,
+    "cors_origins": [
+      "*"
+    ],
+    "heartbeat_interval": 15,
+    "max_context_chars": 0
+  },
+  "provider": {
+    "name": "santai",
+    "upstream_url": "https://hub.sant.ai/api/ai/chat",
+    "signin_url": "https://hub.sant.ai/api/auth/sign-in/email",
+    "billing_url": "https://hub.sant.ai/api/billing/me",
+    "default_model": "claude-sonnet-5-5",
+    "timeout": 60,
+    "stream_timeout": 180,
+    "timezone": "UTC"
+  },
+  "pool": {
+    "accounts_file": "accounts.txt",
+    "strategy": "least_inflight",
+    "cooldown_on_429": 120,
+    "cooldown_on_error": 30,
+    "max_retries": 3,
+    "max_in_flight_per_account": 5,
+    "sticky_proxy": true,
+    "sticky_session": true
+  },
+  "proxy": {
+    "mode": "direct",
+    "custom_url": ""
+  },
+  "model_mapping": {
+    "claude-sonnet": "claude-sonnet-5-5",
+    "claude-opus": "claude-opus-5-5",
+    "claude-haiku": "claude-haiku-5-5",
+    "anthropic-claude-bedrock-sonnet5.5": "claude-sonnet-5-5",
+    "anthropic-claude-bedrock-opus5.5": "claude-opus-5-5",
+    "anthropic-claude-bedrock-haiku5.5": "claude-haiku-5-5",
+    "gpt-6": "gpt-6-sol",
+    "gpt-6.1": "gpt-6.1-terra",
+    "gemini-3": "gemini-3.1-pro",
+    "grok": "grok-4.6",
+    "deepseek": "deepseek-v3.2"
+  }
+}

@@ -1,0 +1,9 @@
+# Santai Hub 账号池示例文件（请复制为 accounts.txt 后填写真实账号，严禁提交到 Git）
+#
+# 支持三种格式（推荐格式 1，401 过期时自动用账密无感换票并回写最新 7 天 Cookie）：
+# 1) 账密 + 留空自动登录：
+#    your_email@example.com----your_password----
+# 2) 账密 + 已有 Cookie（4 段标准格式）：
+#    your_email@example.com----your_password----YOUR_SESSION_COOKIE----2026-11-29 20:00:00
+# 3) 纯 Cookie 模式（不支持 401 自动续期）：
+#    YOUR_SESSION_COOKIE
