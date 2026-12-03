@@ -172,3 +172,9 @@ santai-2api/
 - **Chrome 没有弹出**：确认本机装了 Chrome，且没有其他程序占用同一个 Chrome profile。
 - **一直停在「等待人工验证」**：到 Chrome 窗口点 Turnstile 复选框；超过 10 分钟任务会超时失败，可重试。
 - **失败信息是「未收到验证码邮件」**：Maildesk 里没有对应邮件或延迟太长，可重试，或调大 `MAIL_WAIT_MS`。
+
+## 许可证与免责声明
+
+- 代码以 **MIT License** 发布，全文见 [LICENSE](LICENSE)。
+- 使用前请阅读 [DISCLAIMER.md](DISCLAIMER.md)。本项目仅用于你本人拥有或已获授权的邮箱与账号；Turnstile 必须由真人完成；请遵守 Santai、Cloudflare、Microsoft 的服务条款和当地法律。
+- 本项目与 Santai、Cloudflare、Microsoft 无关联，也未获得其认可或背书。
