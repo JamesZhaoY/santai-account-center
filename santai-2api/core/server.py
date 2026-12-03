@@ -914,6 +914,11 @@ def create_app(
         req.model = await resolve_requested_model(req.model)
         prompt_tokens = estimate_messages_tokens(req.messages)
 
+        use_prompt_tools = bool(req.tools) and not supports_native_tools
+        allowed_tool_names = tool_names_of(req.tools) if use_prompt_tools else set()
+        if use_prompt_tools:
+            req = inject_tools_into_request(req)
+
         account = await acquire_account_for_request(raw_request, anthropic_req.model_dump(), req.model)
         if not account:
             raise HTTPException(
@@ -951,7 +956,12 @@ def create_app(
                             )
                         return ""
 
-                    async for chunk in adapter.stream_chat_completion(req, account):
+                    raw_stream = adapter.stream_chat_completion(req, account)
+                    if use_prompt_tools:
+                        tool_filter = ToolStreamFilter(chunk_id=msg_id, model=req.model, allowed_names=allowed_tool_names)
+                        raw_stream = tool_filter.filter_stream(raw_stream)
+
+                    async for chunk in raw_stream:
                         if not chunk.startswith("data: "):
                             continue
                         raw_data = chunk[6:].strip()
@@ -1043,6 +1053,12 @@ def create_app(
                             if isinstance(fn, dict) and fn.get("name"):
                                 slot["name"] += str(fn["name"])
                             if slot["name"] and not slot["started"]:
+                                if think_block_idx is not None:
+                                    yield f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': think_block_idx})}\n\n"
+                                    think_block_idx = None
+                                if text_block_idx is not None:
+                                    yield f"event: content_block_stop\ndata: {json.dumps({'type': 'content_block_stop', 'index': text_block_idx})}\n\n"
+                                    text_block_idx = None
                                 slot["started"] = True
                                 stop_reason = "tool_use"
                                 stats["tc"] += 1
@@ -1142,6 +1158,14 @@ def create_app(
                 try:
                     resp = await adapter.chat_completion(req, account)
                     pool.report_success(account)
+                    if use_prompt_tools and resp.choices and resp.choices[0].message:
+                        clean_text, tool_calls = extract_tool_calls_from_text(
+                            resp.choices[0].message.content, allowed_tool_names
+                        )
+                        if tool_calls:
+                            resp.choices[0].message.content = clean_text
+                            resp.choices[0].message.tool_calls = tool_calls
+                            resp.choices[0].finish_reason = "tool_calls"
                     msg_obj = resp.choices[0].message if resp.choices else None
                     blocks = []
                     if msg_obj and msg_obj.reasoning_content:
@@ -1271,6 +1295,11 @@ def create_app(
         if max_chars > 0:
             chat_req.messages = compress_context(chat_req.messages, max_total_chars=max_chars)
 
+        use_prompt_tools = bool(chat_req.tools) and not supports_native_tools
+        allowed_tool_names = tool_names_of(chat_req.tools) if use_prompt_tools else set()
+        if use_prompt_tools:
+            chat_req = inject_tools_into_request(chat_req)
+
         account = await acquire_account_for_request(raw_request, req.model_dump(), req.model)
         if not account:
             raise HTTPException(
@@ -1300,7 +1329,15 @@ def create_app(
                     u_out = 0
                     u_cr = 0
                     try:
-                        async for chunk in adapter.stream_chat_completion(chat_req, account):
+                        raw_stream = adapter.stream_chat_completion(chat_req, account)
+                        if use_prompt_tools:
+                            tool_filter = ToolStreamFilter(
+                                chunk_id=response_id,
+                                model=chat_req.model,
+                                allowed_names=allowed_tool_names,
+                            )
+                            raw_stream = tool_filter.filter_stream(raw_stream)
+                        async for chunk in raw_stream:
                             if not chunk.startswith("data: "):
                                 continue
                             raw_data = chunk[6:].strip()
@@ -1527,6 +1564,14 @@ def create_app(
                 try:
                     resp = await adapter.chat_completion(chat_req, account)
                     pool.report_success(account)
+                    if use_prompt_tools and resp.choices and resp.choices[0].message:
+                        clean_text, tool_calls = extract_tool_calls_from_text(
+                            resp.choices[0].message.content, allowed_tool_names
+                        )
+                        if tool_calls:
+                            resp.choices[0].message.content = clean_text
+                            resp.choices[0].message.tool_calls = tool_calls
+                            resp.choices[0].finish_reason = "tool_calls"
                     msg_obj = resp.choices[0].message if resp.choices else None
                     content_text = (msg_obj.content if msg_obj else "") or ""
                     env = format_responses_envelope(response_id, message_id, req.model, "completed", content_text)

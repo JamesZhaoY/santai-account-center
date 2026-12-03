@@ -227,3 +227,184 @@ def test_empty_stream_raises_no_cooldown_so_single_account_never_503():
     assert exc_info.value.no_cooldown is True
 
 
+def test_anthropic_and_responses_prompt_tool_calling(tmp_path):
+    """验证 supports_native_tools=False 时，/v1/messages 与 /v1/responses 的非流式和流式工具调用均能正常注入与解析。"""
+    from fastapi.testclient import TestClient
+
+    from core.openai_schema import ChatCompletionResponse, Choice, ChoiceMessage, UsageInfo
+    from core.server import create_app
+    from core.sse import format_openai_chunk, sse_done
+
+    class DummyPromptToolAdapter:
+        name = "dummy-santai"
+        models = ["claude-sonnet-5-5"]
+        is_account_required = True
+        supports_native_tools = False
+
+        def __init__(self):
+            self.seen_requests = []
+
+        async def list_models(self):
+            return list(self.models)
+
+        async def chat_completion(self, request, account=None):
+            self.seen_requests.append(request)
+            text = (
+                "正在查天气。\n"
+                "```tool_call\n"
+                '{"name": "get_weather", "arguments": {"city": "上海"}}\n'
+                "```"
+            )
+            return ChatCompletionResponse(
+                model=request.model,
+                choices=[Choice(message=ChoiceMessage(role="assistant", content=text))],
+                usage=UsageInfo(prompt_tokens=20, completion_tokens=15, total_tokens=35),
+            )
+
+        async def stream_chat_completion(self, request, account=None):
+            self.seen_requests.append(request)
+            cid = "chatcmpl-test"
+            parts = [
+                "先调用工具。\n",
+                "```tool_call\n",
+                '{"name": "get_weather", "arguments": {"city": "北京"}}\n',
+                "```",
+            ]
+            for part in parts:
+                yield format_openai_chunk(cid, request.model, content=part)
+            yield format_openai_chunk(cid, request.model, finish_reason="stop")
+            yield sse_done()
+
+    acc_file = tmp_path / "accounts.txt"
+    acc_file.write_text("u@test.com----pw----tok----2026-12-03 00:00:00\n", encoding="utf-8")
+    cfg = {
+        "server": {
+            "host": "127.0.0.1",
+            "port": 8787,
+            "api_key": "",
+            "errors_dir": str(tmp_path / "errors"),
+            "usage_db_file": str(tmp_path / "usage.db"),
+            "tasks_file": str(tmp_path / "tasks.json"),
+        },
+        "provider": {"name": "dummy-santai", "default_model": "claude-sonnet-5-5"},
+        "pool": {"accounts_file": str(acc_file)},
+    }
+    pool = AccountPool(cfg)
+    pool.load_accounts()
+    adapter = DummyPromptToolAdapter()
+    app = create_app(cfg, adapter, pool)
+    client = TestClient(app)
+
+    # 1. Anthropic /v1/messages (non-stream)
+    r1 = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-sonnet-5-5",
+            "max_tokens": 256,
+            "messages": [{"role": "user", "content": "查上海天气"}],
+            "tools": [
+                {
+                    "name": "get_weather",
+                    "description": "查询天气",
+                    "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}},
+                }
+            ],
+            "stream": False,
+        },
+    )
+    assert r1.status_code == 200
+    d1 = r1.json()
+    assert d1["stop_reason"] == "tool_use"
+    tool_blocks = [b for b in d1["content"] if b.get("type") == "tool_use"]
+    assert len(tool_blocks) == 1
+    assert tool_blocks[0]["name"] == "get_weather"
+    assert tool_blocks[0]["input"] == {"city": "上海"}
+    assert any("get_weather" in str(m.content) for m in adapter.seen_requests[-1].messages)
+
+    # 2. Anthropic /v1/messages (stream)
+    r2 = client.post(
+        "/v1/messages",
+        json={
+            "model": "claude-sonnet-5-5",
+            "max_tokens": 256,
+            "messages": [{"role": "user", "content": "查北京天气"}],
+            "tools": [
+                {
+                    "name": "get_weather",
+                    "description": "查询天气",
+                    "input_schema": {"type": "object", "properties": {"city": {"type": "string"}}},
+                }
+            ],
+            "stream": True,
+        },
+    )
+    assert r2.status_code == 200
+    events = []
+    for block in r2.text.strip().split("\n\n"):
+        ev_type, ev_data = "", ""
+        for line in block.splitlines():
+            if line.startswith("event: "):
+                ev_type = line[7:].strip()
+            elif line.startswith("data: "):
+                ev_data = line[6:].strip()
+        if ev_type and ev_data:
+            events.append((ev_type, json.loads(ev_data)))
+    # Ensure text block stops before tool_use block starts
+    types_seq = [
+        (t, d.get("content_block", {}).get("type") if t == "content_block_start" else d.get("delta", {}).get("stop_reason"))
+        for t, d in events
+    ]
+    assert ("content_block_start", "tool_use") in types_seq
+    assert ("message_delta", "tool_use") in types_seq
+    # Verify text block was closed before tool_use started
+    text_start_i = next(i for i, x in enumerate(types_seq) if x == ("content_block_start", "text"))
+    tool_start_i = next(i for i, x in enumerate(types_seq) if x == ("content_block_start", "tool_use"))
+    assert any(events[i][0] == "content_block_stop" for i in range(text_start_i + 1, tool_start_i))
+
+    # 3. OpenAI Responses /v1/responses (non-stream)
+    r3 = client.post(
+        "/v1/responses",
+        json={
+            "model": "claude-sonnet-5-5",
+            "input": "查上海天气",
+            "tools": [
+                {
+                    "type": "function",
+                    "name": "get_weather",
+                    "description": "查询天气",
+                    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
+                }
+            ],
+            "stream": False,
+        },
+    )
+    assert r3.status_code == 200
+    d3 = r3.json()
+    fc_items = [item for item in d3["output"] if item.get("type") == "function_call"]
+    assert len(fc_items) == 1
+    assert fc_items[0]["name"] == "get_weather"
+    assert json.loads(fc_items[0]["arguments"]) == {"city": "上海"}
+
+    # 4. OpenAI Responses /v1/responses (stream)
+    r4 = client.post(
+        "/v1/responses",
+        json={
+            "model": "claude-sonnet-5-5",
+            "input": "查北京天气",
+            "tools": [
+                {
+                    "type": "function",
+                    "name": "get_weather",
+                    "description": "查询天气",
+                    "parameters": {"type": "object", "properties": {"city": {"type": "string"}}},
+                }
+            ],
+            "stream": True,
+        },
+    )
+    assert r4.status_code == 200
+    assert "response.function_call_arguments.done" in r4.text
+    assert '"name": "get_weather"' in r4.text
+
+
+
