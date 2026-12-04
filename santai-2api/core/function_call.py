@@ -195,27 +195,51 @@ def extract_tool_calls_from_text(
     if not text:
         return "", []
 
-    def to_call(item: Dict[str, Any]) -> Dict[str, Any]:
-        args = item.get("arguments", {})
+    def split_call(item: Any) -> Optional[Tuple[str, Any, str]]:
+        """兼容三种形态：{"name","arguments"}、OpenAI 原生 {"function":{"name","arguments"}}、
+        以及部分模型使用的 parameters / input 参数键。返回 (name, args, id)。"""
+        if not isinstance(item, dict):
+            return None
+        fn = item.get("function")
+        if isinstance(fn, dict):
+            name = fn.get("name") or item.get("name")
+            args = fn.get("arguments", fn.get("parameters", fn.get("input")))
+            call_id = str(item.get("id") or fn.get("id") or "")
+        else:
+            name = item.get("name")
+            args = item.get("arguments", item.get("parameters", item.get("input")))
+            call_id = str(item.get("id") or "")
+        if not name:
+            return None
+        if args is None:
+            args = {}
+        return str(name), args, call_id
+
+    def to_call(name: str, args: Any, call_id: str) -> Dict[str, Any]:
         args_str = json.dumps(args, ensure_ascii=False) if isinstance(args, dict) else str(args)
         return {
-            "id": f"call_{uuid.uuid4().hex[:12]}",
+            "id": call_id or f"call_{uuid.uuid4().hex[:12]}",
             "type": "function",
-            "function": {"name": item.get("name"), "arguments": args_str},
+            "function": {"name": name, "arguments": args_str},
         }
 
     def calls_from(data: Any) -> List[Dict[str, Any]]:
-        if isinstance(data, dict) and "name" in data:
-            items = [data]
-        elif isinstance(data, dict) and isinstance(data.get("tool_calls"), list):
-            items = [c for c in data["tool_calls"] if isinstance(c, dict) and c.get("name")]
+        if not isinstance(data, dict):
+            return []
+        if isinstance(data.get("tool_calls"), list):
+            raw_items = data["tool_calls"]
+        elif isinstance(data.get("function_call"), dict):
+            raw_items = [{"function": data["function_call"]}]
+        elif "name" in data or isinstance(data.get("function"), dict):
+            raw_items = [data]
         else:
             return []
-        if not items:
+        parsed = [p for p in (split_call(c) for c in raw_items) if p]
+        if not parsed:
             return []
-        if allowed_names is not None and any(c.get("name") not in allowed_names for c in items):
+        if allowed_names is not None and any(name not in allowed_names for name, _, _ in parsed):
             return []
-        return [to_call(c) for c in items]
+        return [to_call(name, args, call_id) for name, args, call_id in parsed]
 
     # 正则支持 ```tool_call, ```json, ```function_call, ``` 等
     code_block_pattern = r"```(?:tool_call|function_call|json)?\s*\n?(\{[\s\S]*?\})\s*\n?```"
@@ -298,6 +322,7 @@ class ToolStreamFilter:
         """包装适配器输出的 OpenAI SSE 流：实时放行垫话与思考流，截留工具代码块，结束时转为 tool_calls。"""
         upstream_finish: Optional[str] = None
         saw_native_tool_calls = False
+        pending_usage: List[str] = []
         async for chunk in stream:
             if not chunk.startswith("data: "):
                 yield chunk
@@ -313,7 +338,11 @@ class ToolStreamFilter:
                 continue
             choices = payload.get("choices") if isinstance(payload, dict) else None
             if not choices:
-                yield chunk
+                # usage 块必须排在 tool_calls / finish_reason 之后，否则客户端可能在收到工具调用前就结束流
+                if isinstance(payload, dict) and payload.get("usage"):
+                    pending_usage.append(chunk)
+                else:
+                    yield chunk
                 continue
 
             self.chunk_id = payload.get("id") or self.chunk_id
@@ -343,4 +372,6 @@ class ToolStreamFilter:
         else:
             finish = upstream_finish or "stop"
         yield format_openai_chunk(self.chunk_id, self.model, finish_reason=finish)
+        for usage_chunk in pending_usage:
+            yield usage_chunk
         yield sse_done()

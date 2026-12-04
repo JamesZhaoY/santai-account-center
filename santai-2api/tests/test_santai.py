@@ -10,6 +10,7 @@ from unittest.mock import AsyncMock, patch
 
 import pytest
 
+from core.function_call import ToolStreamFilter, extract_tool_calls_from_text
 from core.openai_schema import ChatCompletionRequest, ChatMessage
 from core.pool import Account, AccountPool
 from core.protocol import UpstreamHTTPError
@@ -165,6 +166,77 @@ def test_empty_token_auto_login_and_persists_to_accounts_file(tmp_path: Path):
     assert acc.token == new_cookie
     saved_text = acc_file.read_text(encoding="utf-8")
     assert f"alice@example.com----secret123----{new_cookie}" in saved_text
+
+
+def test_extract_tool_calls_supports_openai_native_shapes():
+    allowed = {"get_weather"}
+    nested = (
+        '```json\n{"tool_calls": [{"id": "call_abc", "type": "function", '
+        '"function": {"name": "get_weather", "arguments": "{\\"city\\": \\"Paris\\"}"}}]}\n```'
+    )
+    clean, calls = extract_tool_calls_from_text(nested, allowed)
+    assert clean == ""
+    assert len(calls) == 1
+    assert calls[0]["id"] == "call_abc"
+    assert calls[0]["function"]["name"] == "get_weather"
+    assert json.loads(calls[0]["function"]["arguments"]) == {"city": "Paris"}
+
+    _, calls = extract_tool_calls_from_text(
+        '```json\n{"name": "get_weather", "parameters": {"city": "Paris"}}\n```', allowed
+    )
+    assert len(calls) == 1
+    assert json.loads(calls[0]["function"]["arguments"]) == {"city": "Paris"}
+
+    _, calls = extract_tool_calls_from_text(
+        '```json\n{"function_call": {"name": "get_weather", "arguments": {"city": "Paris"}}}\n```',
+        allowed,
+    )
+    assert len(calls) == 1
+    assert calls[0]["function"]["name"] == "get_weather"
+
+    clean, calls = extract_tool_calls_from_text(nested, {"other_tool"})
+    assert calls == []
+    assert "tool_calls" in clean
+
+
+def test_tool_stream_filter_converts_nested_calls():
+    async def run() -> list[str]:
+        tool_block = (
+            '```json\n{"tool_calls": [{"id": "call_abc", "type": "function", '
+            '"function": {"name": "get_weather", "arguments": {"city": "Paris"}}}]}\n```'
+        )
+
+        async def upstream():
+            yield 'data: {"id": "x", "model": "m", "choices": [{"delta": {"content": "Let me check."}, "finish_reason": null}]}\n\n'
+            payload = json.dumps(
+                {"id": "x", "model": "m", "choices": [{"delta": {"content": tool_block}, "finish_reason": "stop"}]},
+                ensure_ascii=False,
+            )
+            yield f"data: {payload}\n\n"
+            yield 'data: {"id": "x", "model": "m", "choices": [], "usage": {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}}\n\n'
+            yield "data: [DONE]\n\n"
+
+        flt = ToolStreamFilter(chunk_id="x", model="m", allowed_names={"get_weather"})
+        return [chunk async for chunk in flt.filter_stream(upstream())]
+
+    chunks = asyncio.run(run())
+    joined = "".join(chunks)
+    assert "Let me check." in joined
+    assert '"tool_calls"' in joined
+    assert "call_abc" in joined
+    assert '"finish_reason": "tool_calls"' in joined or '"finish_reason":"tool_calls"' in joined
+
+    payloads = [json.loads(c[6:].strip()) for c in chunks if c.startswith("data: {")]
+    idx_tc = next(
+        i for i, p in enumerate(payloads) if p.get("choices") and p["choices"][0]["delta"].get("tool_calls")
+    )
+    idx_finish = next(
+        i
+        for i, p in enumerate(payloads)
+        if p.get("choices") and p["choices"][0].get("finish_reason") == "tool_calls"
+    )
+    idx_usage = next(i for i, p in enumerate(payloads) if p.get("usage"))
+    assert idx_tc < idx_finish < idx_usage
 
 
 def test_run_bat_uses_crlf():
